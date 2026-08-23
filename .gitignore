@@ -1,3 +1,4 @@
 ScrollFlip.app
 *.zip
 .DS_Store
+.dev-cert/

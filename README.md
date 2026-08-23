@@ -5,13 +5,17 @@ ScrollFlip 是一个常驻菜单栏的小工具：**触控板保持自然滚动�
 
 ## 原理
 
-macOS 的滚动事件里，触控板 / Magic Mouse 产生的是连续滚动（`scrollWheelEventIsContinuous == 1`），传统鼠标滚轮产生的是离散滚动（`== 0`）。ScrollFlip 用 `CGEventTap` 拦截滚动事件，只反转离散滚动的垂直方向，触控板完全不受影响。
+macOS 的滚动事件里，触控板 / Magic Mouse 产生的是连续滚动（`scrollWheelEventIsContinuous == 1`），传统鼠标滚轮产生的是离散滚动（`== 0`）。ScrollFlip 用 `CGEventTap` 拦截滚轮事件，吞掉原事件并向系统投递一个方向相反的副本；触控板事件直接放行，不受影响。
+
+> 注：macOS 26 (Tahoe) 起，在事件 tap 里直接修改滚动事件无法送达 App，必须吞掉原事件并投递新事件，这也是老工具 Scroll Reverser 在新系统上失效的原因。
 
 ## 使用
 
 1. 下载 [Releases](../../releases) 里的 `ScrollFlip.app.zip`，解压后把 `ScrollFlip.app` 拖进「应用程序」
 2. 因为 App 没有付费开发者签名，首次打开请**右键 → 打开**
-3. 首次运行会提示需要「输入监控」权限：系统设置 → 隐私与安全性 → 输入监控，打开 ScrollFlip 的开关，授权后自动生效，无需重启
+3. 首次运行会提示授权，需要在 **系统设置 → 隐私与安全性** 中打开两个开关（授权后自动生效，无需重启）：
+   - **输入监控**（监听滚动事件）
+   - **辅助功能**（向系统投递反转后的事件）
 4. 在系统设置里打开「触控板 → 滚动缩放 → 自然滚动」
 5. 菜单栏出现 **⇅** 图标即生效
 
@@ -30,7 +34,9 @@ macOS 的滚动事件里，触控板 / Magic Mouse 产生的是连续滚动（`s
 open ScrollFlip.app
 ```
 
+> 建议：用固定身份的证书签名（在 build.sh 里配置），否则每次重新编译后系统授权都会失效，需要重新授权。
+
 ## 要求
 
-- macOS 13 (Ventura) 及以上
+- macOS 13 (Ventura) 及以上（在 macOS 26 上验证通过）
 - Apple Silicon（Intel 可自行用源码构建）

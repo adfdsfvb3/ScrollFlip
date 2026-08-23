@@ -9,6 +9,9 @@ final class ScrollFlip {
     var eventTap: CFMachPort?
 }
 
+// 合成事件标记：投递的副本会再次经过事件 tap，靠这个标记识别并放行
+private let kSyntheticMarker: Int64 = 0x5C011F11
+
 // CGEventTap 回调必须是 C 约定函数
 private func scrollCallback(
     proxy: CGEventTapProxy,
@@ -28,18 +31,31 @@ private func scrollCallback(
         return Unmanaged.passUnretained(event)
     }
 
+    // 我们自己投递的合成事件，直接放行，避免死循环
+    if event.getIntegerValueField(.eventSourceUserData) == kSyntheticMarker {
+        return Unmanaged.passUnretained(event)
+    }
+
     // scrollWheelEventIsContinuous == 1：触控板 / Magic Mouse 的平滑滚动，不动它
     // == 0：传统鼠标滚轮的离散滚动，反转方向
     let isContinuous = event.getIntegerValueField(.scrollWheelEventIsContinuous)
-    if isContinuous == 0 && ScrollFlip.shared.enabled {
-        let d1 = event.getIntegerValueField(.scrollWheelEventDeltaAxis1)
-        event.setIntegerValueField(.scrollWheelEventDeltaAxis1, value: -d1)
-        let p1 = event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)
-        event.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: -p1)
-        let f1 = event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1)
-        event.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: -f1)
+    guard isContinuous == 0 && ScrollFlip.shared.enabled else {
+        return Unmanaged.passUnretained(event)
     }
-    return Unmanaged.passUnretained(event)
+
+    // macOS 26 起，直接修改事件无法送达 App；必须吞掉原事件并投递反向副本
+    guard let copy = event.copy() else {
+        return Unmanaged.passUnretained(event)
+    }
+    let d1 = event.getIntegerValueField(.scrollWheelEventDeltaAxis1)
+    copy.setIntegerValueField(.scrollWheelEventDeltaAxis1, value: -d1)
+    let p1 = event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)
+    copy.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: -p1)
+    let f1 = event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1)
+    copy.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: -f1)
+    copy.setIntegerValueField(.eventSourceUserData, value: kSyntheticMarker)
+    copy.post(tap: .cghidEventTap)
+    return nil // 吞掉原事件
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -51,7 +67,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMenuBar()
-        requestAccessibilityPrompt()
         showWelcomeIfNeeded()
         tryStartTap()
 
@@ -106,13 +121,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.menu = menu
     }
 
-    private func requestAccessibilityPrompt() {
-        // 仅触发一次系统授权弹窗；事件监听实际需要的是「输入监控」权限，
-        // 但首次创建 tap 时系统也会自动把 App 加进列表
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary
-        AXIsProcessTrustedWithOptions(options)
-    }
-
     private func tryStartTap() {
         guard ScrollFlip.shared.eventTap == nil else { return }
 
@@ -125,13 +133,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             callback: scrollCallback,
             userInfo: nil
         ) else {
-            // 通常是还没授予「输入监控」权限；每次运行只弹一次提示，
+            // 通常是还没授予权限；每次运行只弹一次提示，
             // 之后靠定时器静默重试，授权后自动生效
             guard !didShowPermissionAlert else { return }
             didShowPermissionAlert = true
             let alert = NSAlert()
-            alert.messageText = "需要「输入监控」权限"
-            alert.informativeText = "请在 系统设置 → 隐私与安全性 → 输入监控 中打开 ScrollFlip 的开关。\n授权后无需重启，会自动生效。"
+            alert.messageText = "需要授权才能工作"
+            alert.informativeText = "请在 系统设置 → 隐私与安全性 中，把 ScrollFlip 加入并打开这两个开关：\n· 输入监控\n· 辅助功能\n\n授权后无需重启，会自动生效。"
             alert.addButton(withTitle: "打开系统设置")
             alert.addButton(withTitle: "知道了")
             if alert.runModal() == .alertFirstButtonReturn {
